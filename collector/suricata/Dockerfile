@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     iproute2 \
     jq \
     libcap-ng0 \
+    libbpf0 \
     libevent-2.1-7 \
     libevent-pthreads-2.1-7 \
     libhiredis0.14 \
@@ -27,6 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY runtime/bin/suricata /opt/suricata-cic/bin/suricata
+COPY runtime/ebpf /opt/suricata-cic/ebpf
 COPY runtime/etc/suricata /etc/suricata
 COPY runtime/rules /var/lib/suricata/rules
 COPY docker/entrypoint.sh /usr/local/bin/suricata-cic-entrypoint

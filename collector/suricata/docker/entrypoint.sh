@@ -27,6 +27,8 @@ SURICATA_CAPTURE_FILTER_CONFIG="${SURICATA_CAPTURE_FILTER_CONFIG:-}"
 SURICATA_TCP_NEW_TIMEOUT="${SURICATA_TCP_NEW_TIMEOUT:-10}"
 SURICATA_TCP_EMERGENCY_NEW_TIMEOUT="${SURICATA_TCP_EMERGENCY_NEW_TIMEOUT:-1}"
 SURICATA_RUNMODE="${SURICATA_RUNMODE:-workers}"
+SURICATA_CLUSTER_MODE="${SURICATA_CLUSTER_MODE:-auto}"
+SURICATA_EBPF_LB_FILE="${SURICATA_EBPF_LB_FILE:-/opt/suricata-cic/ebpf/sxhk_sym_lb.bpf}"
 SURICATA_EXTRA_ARGS="${SURICATA_EXTRA_ARGS:-}"
 SURICATA_FILTER_CONFIG="${SURICATA_FILTER_CONFIG:-}"
 
@@ -48,6 +50,21 @@ if ! ip link show "$IFACE" >/dev/null 2>&1; then
   exit 1
 fi
 
+# Auto-detect eBPF load balancing support with graceful fallback to cluster_flow
+RESOLVED_CLUSTER_TYPE="cluster_flow"
+RESOLVED_EBPF_FILE=""
+if [ "$SURICATA_CLUSTER_MODE" = "ebpf" ] || [ "$SURICATA_CLUSTER_MODE" = "auto" ]; then
+  if [ -r "$SURICATA_EBPF_LB_FILE" ] && /opt/suricata-cic/bin/suricata --build-info 2>/dev/null | grep -qi "eBPF support:.*yes"; then
+    RESOLVED_CLUSTER_TYPE="cluster_ebpf"
+    RESOLVED_EBPF_FILE="$SURICATA_EBPF_LB_FILE"
+  elif [ "$SURICATA_CLUSTER_MODE" = "ebpf" ]; then
+    echo "SURICATA_CLUSTER_MODE=ebpf requested but eBPF binary/file unavailable ($SURICATA_EBPF_LB_FILE)" >&2
+    exit 1
+  else
+    echo "suricata-cic: eBPF unavailable, falling back to cluster_flow" >&2
+  fi
+fi
+
 python3 - "$BASE_CONF" "$LIVE_CONF" "$IFACE" "$REDIS_HOST" "$REDIS_PORT" "$REDIS_STREAM" "$REDIS_OUTPUT_MODE" \
   "$REDIS_LIST_MAXLEN" "$REDIS_STREAM_MAXLEN" "$REDIS_PIPELINING_ENABLED" "$REDIS_PIPELINING_BATCH_SIZE" "$REDIS_TIMEOUT_MS" \
   "$CIC_MODE" "$CIC_FLOW_TIMEOUT_US" \
@@ -55,7 +72,8 @@ python3 - "$BASE_CONF" "$LIVE_CONF" "$IFACE" "$REDIS_HOST" "$REDIS_PORT" "$REDIS
   "$CIC_APP_PROTO_HINTS_ENABLED" "$CIC_JA4_RAW_ENABLED" \
   "$CIC_BEHAVIOR_ENABLED" "$CIC_TOKEN_SEQ_ENABLED" "$CIC_TOKEN_SEQ_MAX_EVENTS" "$CIC_TFLAB_MEMCAP" "$CIC_JA3_ENABLED" \
   "$SURICATA_FILTER_CONFIG" "$SURICATA_CAPTURE_FILTER_CONFIG" \
-  "$SURICATA_TCP_NEW_TIMEOUT" "$SURICATA_TCP_EMERGENCY_NEW_TIMEOUT" <<'PY'
+  "$SURICATA_TCP_NEW_TIMEOUT" "$SURICATA_TCP_EMERGENCY_NEW_TIMEOUT" \
+  "$RESOLVED_CLUSTER_TYPE" "$RESOLVED_EBPF_FILE" <<'PY'
 import ipaddress
 import json
 import sys
@@ -67,7 +85,7 @@ from pathlib import Path
     cic_mode, flow_timeout, active_idle, payload_sample_enabled, payload_sample_max_bytes,
     app_proto_hints_enabled, ja4_raw_enabled, behavior_enabled, token_seq_enabled,
     token_seq_max_events, tflab_memcap, ja3_enabled, filter_path, capture_filter_path,
-    tcp_new_timeout, tcp_emergency_new_timeout,
+    tcp_new_timeout, tcp_emergency_new_timeout, cluster_type, ebpf_lb_file,
 ) = sys.argv[1:]
 
 def load_json_config(path: str, label: str) -> dict:
@@ -235,6 +253,13 @@ for line in lines:
         continue
     if in_af_packet and af_packet_interface_done and capture_filter_bpf and line.strip().startswith("bpf-filter:"):
         continue
+    if in_af_packet and af_packet_interface_done and line.strip().startswith("cluster-type:"):
+        result.append(f"    cluster-type: {cluster_type}")
+        if cluster_type == "cluster_ebpf" and ebpf_lb_file:
+            result.append(f"    ebpf-lb-file: {ebpf_lb_file}")
+        continue
+    if in_af_packet and af_packet_interface_done and line.strip().startswith("ebpf-lb-file:"):
+        continue
     if line == "  tcp:":
         in_tcp_timeouts = True
         result.append(line)
@@ -308,6 +333,7 @@ PY
 
 echo "suricata-cic starting"
 echo "  iface=$IFACE"
+echo "  cluster_type=$RESOLVED_CLUSTER_TYPE${RESOLVED_EBPF_FILE:+ ($RESOLVED_EBPF_FILE)}"
 echo "  redis=$REDIS_HOST:$REDIS_PORT"
 echo "  stream=$REDIS_STREAM"
 echo "  redis_output_mode=$REDIS_OUTPUT_MODE"
@@ -346,10 +372,21 @@ case "$REDIS_OUTPUT_MODE:$KEY_TYPE" in
     ;;
 esac
 
-/opt/suricata-cic/bin/suricata -T -c "$LIVE_CONF" -l "$LOG_DIR" \
+if ! /opt/suricata-cic/bin/suricata -T -c "$LIVE_CONF" -l "$LOG_DIR" \
   -S /var/lib/suricata/rules/empty.rules \
   --set classification-file=/etc/suricata/classification.config \
-  --set reference-config-file=/etc/suricata/reference.config
+  --set reference-config-file=/etc/suricata/reference.config; then
+  if [ "$SURICATA_CLUSTER_MODE" = "auto" ] && [ "$RESOLVED_CLUSTER_TYPE" = "cluster_ebpf" ]; then
+    echo "suricata-cic: eBPF config validation failed, auto-falling back to cluster_flow" >&2
+    sed -i 's/cluster-type: cluster_ebpf/cluster-type: cluster_flow/; /ebpf-lb-file:/d' "$LIVE_CONF"
+    /opt/suricata-cic/bin/suricata -T -c "$LIVE_CONF" -l "$LOG_DIR" \
+      -S /var/lib/suricata/rules/empty.rules \
+      --set classification-file=/etc/suricata/classification.config \
+      --set reference-config-file=/etc/suricata/reference.config
+  else
+    exit 1
+  fi
+fi
 
 exec /opt/suricata-cic/bin/suricata \
   --runmode="$SURICATA_RUNMODE" \

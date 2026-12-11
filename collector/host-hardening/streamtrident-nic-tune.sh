@@ -13,13 +13,18 @@ fi
 # Ensure capture offloads that distort packet inspection remain off (ignore unsupported flags)
 ethtool -K "$IFACE" gro off lro off tso off gso off 2>/dev/null || true
 
-# Expand RX ring buffer to TARGET_RX_RING if not already set (idempotent: avoid unnecessary NIC reset)
+# Expand RX ring buffer up to min(TARGET_RX_RING, hw_max) idempotently (works across 1024/2048/4096 NICs)
+hw_max_rx="$(ethtool -g "$IFACE" 2>/dev/null | awk '/Pre-set maximums:/{f=1;next} /Current hardware settings:/{f=0} f && /^RX:/{print $2; exit}' || true)"
 cur_rx="$(ethtool -g "$IFACE" 2>/dev/null | awk '/Current hardware settings:/{f=1;next} f && /^RX:/{print $2; exit}' || true)"
-if [ -n "$cur_rx" ] && [ "$cur_rx" != "$TARGET_RX_RING" ]; then
-  ethtool -G "$IFACE" rx "$TARGET_RX_RING"
-  echo "streamtrident-nic-tune: $IFACE RX ring $cur_rx -> $TARGET_RX_RING"
+eff_rx="$TARGET_RX_RING"
+if [ -n "$hw_max_rx" ] && [ "$hw_max_rx" -lt "$eff_rx" ] 2>/dev/null; then
+  eff_rx="$hw_max_rx"
+fi
+if [ -n "$cur_rx" ] && [ "$cur_rx" != "$eff_rx" ]; then
+  ethtool -G "$IFACE" rx "$eff_rx"
+  echo "streamtrident-nic-tune: $IFACE RX ring $cur_rx -> $eff_rx (hw_max=${hw_max_rx:-unknown})"
 else
-  echo "streamtrident-nic-tune: $IFACE RX ring already ${cur_rx:-unknown}"
+  echo "streamtrident-nic-tune: $IFACE RX ring already ${cur_rx:-unknown} (hw_max=${hw_max_rx:-unknown})"
 fi
 
 # Verify interface stays UP

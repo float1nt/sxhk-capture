@@ -54,6 +54,9 @@ services:
       - NET_ADMIN
       - NET_RAW
       - SYS_NICE
+      - BPF
+    ulimits:
+      memlock: -1
     depends_on:
       redis:
         condition: service_healthy
@@ -85,6 +88,8 @@ services:
       SURICATA_TCP_NEW_TIMEOUT: "${SURICATA_TCP_NEW_TIMEOUT:-10}"
       SURICATA_TCP_EMERGENCY_NEW_TIMEOUT: "${SURICATA_TCP_EMERGENCY_NEW_TIMEOUT:-1}"
       SURICATA_RUNMODE: "${SURICATA_RUNMODE:-workers}"
+      SURICATA_CLUSTER_MODE: "${SURICATA_CLUSTER_MODE:-auto}"
+      SURICATA_EBPF_LB_FILE: "${SURICATA_EBPF_LB_FILE:-/opt/suricata-cic/ebpf/sxhk_sym_lb.bpf}"
       SURICATA_EXTRA_ARGS: "${SURICATA_EXTRA_ARGS:-}"
       SURICATA_FILTER_CONFIG: /etc/suricata-cic/filter.json
     volumes:
