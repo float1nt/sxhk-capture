@@ -14,10 +14,10 @@ Production-verified host-level hardening scripts and systemd units for StreamTri
    - Expands capture NIC RX ring (`ST_CAPTURE_RX_RING`, default `4096`) idempotently and ensures `gro/lro/tso/gso` stay `off`.
    - Never modifies interface IP, routes, MTU, or `rxhash`.
 
-3. **Read-Only Health Watchdog (`streamtrident-capture-watchdog.py` + `.service` + `.timer`)**
-   - Runs every 1 minute (`OnUnitActiveSec=60s`); never auto-restarts containers.
-   - Monitors `streamtrident-suricata-cic` RSS, per-thread CPU (`>= 95%` deadlock detector), `flow.active`, `flow.mgr.full_hash_pass` stall, `capture.kernel_drops`, `tcp.pkt_on_wrong_thread`, `tcp.reassembly_gap`, and Redis memory / `LLEN`.
-   - Writes structured JSON heartbeat to Redis key `streamtrident:capture:health` (`TTL 180s`) and appends to `/var/log/streamtrident-watchdog.log`.
+3. **Read-Only Health Watchdog & Telemetry Collector (`streamtrident-capture-watchdog.py` + `.service` + `.timer`)**
+   - Runs every 1 minute (`OnUnitActiveSec=60s`, stdlib-only); never auto-restarts containers.
+   - Monitors 4-layer capture health: NIC throughput/zero-traffic/drops, `streamtrident-suricata-cic` RSS, per-thread CPU (`>= 90%` sustained spin detector), `flow.active` / `flow.emerg_mode_entered` / `memcap.pressure`, `flow.mgr.full_hash_pass` stall, `capture.kernel_drops` & incremental drop rate, `tcp.pkt_on_wrong_thread`, `tcp.reassembly_gap`, `tls_parse_ratio`, Redis memory / `LLEN` / `processing`, and host CPU / Mem / Disk / `suricata.log` size.
+   - Publishes unified v2 multi-sensor JSON to Redis Hash `sxhk:capture:telemetry` (`HSET <agentId>`) and appends to `/var/log/streamtrident-watchdog.log`.
 
 4. **Host Sysctl & Logrotate**
    - `/etc/sysctl.d/99-streamtrident-capture.conf`: `vm.swappiness = 1`
