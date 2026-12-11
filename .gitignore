@@ -1,0 +1,32 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv*/
+*.log
+
+# Compiled Suricata binary & runtime data (built via scripts/build-suricata.sh)
+collector/suricata/runtime/bin/suricata
+collector/suricata/logs/*
+!collector/suricata/logs/.gitkeep
+collector/pcap/*
+!collector/pcap/.gitkeep
+collector/suricata/config/*.json
+!collector/suricata/config/capture-filter.example.json
+
+# Autotools / C / Rust build outputs inside suricata-src
+suricata-src/Makefile
+suricata-src/Makefile.in
+suricata-src/config.h
+suricata-src/config.log
+suricata-src/config.status
+suricata-src/libtool
+suricata-src/stamp-h1
+suricata-src/autom4te.cache/
+suricata-src/**/*.o
+suricata-src/**/*.lo
+suricata-src/**/*.la
+suricata-src/**/.deps/
+suricata-src/**/.libs/
+suricata-src/src/suricata
+suricata-src/rust/target/

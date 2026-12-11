@@ -1,0 +1,14 @@
+[Unit]
+Description=StreamTrident Capture Host Port Guard (Redis 16379 & Agent 19100)
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/default/streamtrident-capture-fw
+ExecStart=/usr/local/sbin/streamtrident-capture-fw.sh start
+ExecStop=/usr/local/sbin/streamtrident-capture-fw.sh stop
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,4 @@
+*
+!.gitignore
+!.gitkeep
+!capture-filter.example.json

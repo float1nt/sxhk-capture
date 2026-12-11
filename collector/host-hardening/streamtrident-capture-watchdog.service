@@ -1,0 +1,8 @@
+[Unit]
+Description=StreamTrident Capture Host Read-Only Watchdog
+After=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/streamtrident-watchdog
+ExecStart=/usr/bin/python3 /usr/local/sbin/streamtrident-capture-watchdog.py

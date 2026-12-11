@@ -1,0 +1,13 @@
+[Unit]
+Description=StreamTrident Capture NIC Ring and Offload Tuning
+After=network-online.target
+Wants=network-online.target
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/streamtrident-nic-tune.sh
+
+[Install]
+WantedBy=multi-user.target

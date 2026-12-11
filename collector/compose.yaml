@@ -1,0 +1,136 @@
+x-timezone-env: &timezone-env
+  TZ: Asia/Shanghai
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: streamtrident-redis
+    environment:
+      <<: *timezone-env
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - "${REDIS_MAXMEMORY:-1gb}"
+      - --maxmemory-policy
+      - "${REDIS_MAXMEMORY_POLICY:-noeviction}"
+      - --bind
+      - 0.0.0.0
+    ports:
+      - "${REDIS_HOST_PORT:-16379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis-admin:
+    build:
+      context: ../infra/redis
+    image: streamtrident/redis-admin:local
+    container_name: streamtrident-redis-admin
+    depends_on:
+      redis:
+        condition: service_healthy
+    configs:
+      - source: redis_config
+        target: /app/config/redis.yaml
+    command: ["python", "-m", "app.main", "ensure-group", "--config", "config/redis.yaml"]
+    environment:
+      <<: *timezone-env
+    restart: "no"
+
+  suricata-cic:
+    build:
+      context: ./suricata
+    image: streamtrident/suricata-cic:local
+    container_name: streamtrident-suricata-cic
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+      - SYS_NICE
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      <<: *timezone-env
+      IFACE: "${SURICATA_IFACE:-eth0}"
+      REDIS_HOST: "${SURICATA_REDIS_HOST:-127.0.0.1}"
+      REDIS_PORT: "${REDIS_HOST_PORT:-16379}"
+      REDIS_STREAM: "${SURICATA_REDIS_STREAM:-suricata:cic_flow}"
+      REDIS_OUTPUT_MODE: "${SURICATA_REDIS_OUTPUT_MODE:-list}"
+      REDIS_LIST_MAXLEN: "${SURICATA_REDIS_LIST_MAXLEN:-200000}"
+      REDIS_STREAM_MAXLEN: "${SURICATA_REDIS_STREAM_MAXLEN:-1000000}"
+      REDIS_PIPELINING_ENABLED: "${SURICATA_REDIS_PIPELINING_ENABLED:-yes}"
+      REDIS_PIPELINING_BATCH_SIZE: "${SURICATA_REDIS_PIPELINING_BATCH_SIZE:-32}"
+      REDIS_TIMEOUT_MS: "${SURICATA_REDIS_TIMEOUT_MS:-500}"
+      CIC_MODE: "${CIC_MODE:-cic-flowmeter}"
+      CIC_FLOW_TIMEOUT_US: "${CIC_FLOW_TIMEOUT_US:-120000000}"
+      CIC_ACTIVE_IDLE_THRESHOLD_US: "${CIC_ACTIVE_IDLE_THRESHOLD_US:-5000000}"
+      CIC_PAYLOAD_SAMPLE_ENABLED: "${CIC_PAYLOAD_SAMPLE_ENABLED:-true}"
+      CIC_PAYLOAD_SAMPLE_MAX_BYTES: "${CIC_PAYLOAD_SAMPLE_MAX_BYTES:-256}"
+      CIC_APP_PROTO_HINTS_ENABLED: "${CIC_APP_PROTO_HINTS_ENABLED:-true}"
+      CIC_JA4_RAW_ENABLED: "${CIC_JA4_RAW_ENABLED:-yes}"
+      CIC_BEHAVIOR_ENABLED: "${CIC_BEHAVIOR_ENABLED:-no}"
+      CIC_TOKEN_SEQ_ENABLED: "${CIC_TOKEN_SEQ_ENABLED:-no}"
+      CIC_TOKEN_SEQ_MAX_EVENTS: "${CIC_TOKEN_SEQ_MAX_EVENTS:-96}"
+      CIC_TFLAB_MEMCAP: "${CIC_TFLAB_MEMCAP:-1073741824}"
+      CIC_JA3_ENABLED: "${CIC_JA3_ENABLED:-no}"
+      SURICATA_CAPTURE_FILTER_CONFIG: /etc/suricata-cic/capture-filter.json
+      SURICATA_TCP_NEW_TIMEOUT: "${SURICATA_TCP_NEW_TIMEOUT:-10}"
+      SURICATA_TCP_EMERGENCY_NEW_TIMEOUT: "${SURICATA_TCP_EMERGENCY_NEW_TIMEOUT:-1}"
+      SURICATA_RUNMODE: "${SURICATA_RUNMODE:-workers}"
+      SURICATA_EXTRA_ARGS: "${SURICATA_EXTRA_ARGS:-}"
+      SURICATA_FILTER_CONFIG: /etc/suricata-cic/filter.json
+    volumes:
+      - ./suricata/logs:/var/log/suricata
+      - ./suricata/config:/etc/suricata-cic:ro
+    restart: unless-stopped
+
+  suricata-agent:
+    platform: linux/amd64
+    build:
+      context: ./suricata-agent
+    image: streamtrident/suricata-agent:local
+    container_name: streamtrident-suricata-agent
+    network_mode: host
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    environment:
+      <<: *timezone-env
+      SURICATA_FILTER_CONFIG_PATH: /etc/suricata-cic/filter.json
+      SURICATA_CONTAINER: streamtrident-suricata-cic
+      SURICATA_RESTART_TIMEOUT: "10"
+      SURICATA_START_TIMEOUT: "${SURICATA_START_TIMEOUT:-15}"
+      SURICATA_AGENT_MAX_BODY_BYTES: "${SURICATA_AGENT_MAX_BODY_BYTES:-262144}"
+      SURICATA_AGENT_PORT: "${SURICATA_AGENT_HOST_PORT:-19100}"
+      SURICATA_AGENT_TOKEN: "${TRIDENT_SURICATA_AGENT_TOKEN:-}"
+      SURICATA_IFACE: "${SURICATA_IFACE:-eth0}"
+      SURICATA_REDIS_HOST: "${SURICATA_AGENT_REDIS_HOST:-127.0.0.1}"
+      SURICATA_REDIS_PORT: "${REDIS_HOST_PORT:-16379}"
+      SURICATA_REDIS_KEY: "${SURICATA_REDIS_STREAM:-suricata:cic_flow}"
+      DOCKER_SOCKET: /var/run/docker.sock
+      PCAP_ROOT: "${PCAP_ROOT:-/var/lib/trident/pcap}"
+      PCAP_IFACE: "${PCAP_IFACE:-eth0}"
+      PCAP_MAX_DURATION_SEC: "${PCAP_MAX_DURATION_SEC:-3600}"
+      PCAP_MAX_PACKETS: "${PCAP_MAX_PACKETS:-10000000}"
+      PCAP_MAX_FILE_BYTES: "${PCAP_MAX_FILE_BYTES:-2147483648}"
+      PCAP_MIN_FREE_BYTES: "${PCAP_MIN_FREE_BYTES:-10737418240}"
+      PCAP_TCPDUMP_BUFFER_KB: "${PCAP_TCPDUMP_BUFFER_KB:-65536}"
+      PCAP_POLL_INTERVAL_SEC: "${PCAP_POLL_INTERVAL_SEC:-0.5}"
+    volumes:
+      - ./suricata/config:/etc/suricata-cic
+      - ./pcap:/var/lib/trident/pcap
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+
+configs:
+  redis_config:
+    file: ../infra/redis/config/redis.yaml
+
