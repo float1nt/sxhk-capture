@@ -4,6 +4,8 @@ __pycache__/
 .pytest_cache/
 .venv*/
 *.log
+dist/
+release/
 
 # Compiled Suricata binary & runtime data (built via scripts/build-suricata.sh)
 collector/suricata/runtime/bin/suricata

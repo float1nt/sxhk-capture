@@ -1,0 +1,52 @@
+name: Release Capture Bundle
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      build_bundle:
+        description: 'Build full capture offline bundle on self-hosted runner'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Capture release preflight (G0)
+        run: bash scripts/release-preflight.sh
+      - name: Release script & upgrade tests (G1)
+        run: bash scripts/test-release-scripts.sh
+
+  build-and-release:
+    needs: gate
+    if: ${{ inputs.build_bundle == true || (startsWith(github.ref, 'refs/tags/') && vars.RELEASE_SELF_HOSTED_ENABLED == 'true') }}
+    runs-on: [self-hosted, linux, x64, sxhk-release]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Suricata 8.0.4 binary & eBPF filter
+        run: bash scripts/build-suricata.sh
+      - name: Pack standardized capture offline bundle
+        run: bash scripts/pack-capture.sh
+      - name: Upload manifest & checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: sxhk-capture-release-manifest
+          path: |
+            release/sxhk-capture-bundle-*.manifest.json
+            release/SHA256SUMS
+          if-no-files-found: error
+      - name: Attach manifest & checksums to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/sxhk-capture-bundle-*.manifest.json
+            release/SHA256SUMS
+          generate_release_notes: true
